@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download } from 'lucide-react';
+import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase } from 'lucide-react';
 import './index.css';
 
 // Type definitions
@@ -15,9 +15,21 @@ interface Lead {
   reviewsCount?: number;
   email?: string;
   emails?: string[];
+  
+  // Apollo Alternative fields
+  first_name?: string;
+  last_name?: string;
+  company?: string;
+  company_name?: string;
+  job_title?: string;
+  linkedin_url?: string;
+  personal_email?: string;
 }
 
 function App() {
+  // Scraper Type
+  const [scraperType, setScraperType] = useState<'google-maps' | 'apollo'>('google-maps');
+
   // Form State
   const [apiKey, setApiKey] = useState('');
   const [query, setQuery] = useState('Restaurant');
@@ -35,18 +47,22 @@ function App() {
 
   const exportToCSV = () => {
     if (leads.length === 0) return;
-    const headers = ['Business Name', 'Category', 'Rating', 'Reviews Count', 'Phone', 'Website', 'Emails', 'Address'];
+    const headers = ['Name/Business', 'Title/Category', 'Rating', 'Reviews Count', 'Phone', 'Website/LinkedIn', 'Emails', 'Address'];
     const csvRows = [headers.join(',')];
     
     for (const lead of leads) {
-      const emailStr = lead.email || (lead.emails && lead.emails.length > 0 ? lead.emails.join('; ') : '');
+      const emailStr = lead.email || lead.personal_email || (lead.emails && lead.emails.length > 0 ? lead.emails.join('; ') : '');
+      const name = lead.title || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : '');
+      const category = lead.categoryName || lead.job_title || '';
+      const website = lead.website || lead.linkedin_url || lead.url || '';
+
       const row = [
-        `"${(lead.title || '').replace(/"/g, '""')}"`,
-        `"${(lead.categoryName || '').replace(/"/g, '""')}"`,
+        `"${name.replace(/"/g, '""')}"`,
+        `"${category.replace(/"/g, '""')}"`,
         lead.totalScore || '',
         lead.reviewsCount || 0,
         `"${(lead.phone || '').replace(/"/g, '""')}"`,
-        `"${(lead.website || '').replace(/"/g, '""')}"`,
+        `"${website.replace(/"/g, '""')}"`,
         `"${emailStr.replace(/"/g, '""')}"`,
         `"${(lead.address || '').replace(/"/g, '""')}"`
       ];
@@ -78,22 +94,34 @@ function App() {
     setStatusMessage('Starting Apify Actor...');
 
     try {
-      // 1. Start the Actor Run
+      // 1. Determine Actor Endpoint & Body based on type
+      let actorId = 'compass~crawler-google-places';
+      let requestBody: any = {
+        searchStringsArray: [query],
+        locationQuery: location,
+        maxCrawledPlacesPerSearch: Number(maxLeads),
+        maximumLeadsEnrichmentRecords: Number(maxLeads),
+        scrapeCompanyContacts: true,
+        language: 'en',
+      };
+
+      if (scraperType === 'apollo') {
+        actorId = 'code_crafter~leads-finder';
+        requestBody = {
+          jobTitles: [query],
+          locations: [location],
+          max_result: Number(maxLeads),
+          fetch_count: Number(maxLeads)
+        };
+      }
+
+      // 2. Start the Actor Run
       const startRes = await fetch(
-        `https://api.apify.com/v2/acts/compass~crawler-google-places/runs?token=${apiKey}`,
+        `https://api.apify.com/v2/acts/${actorId}/runs?token=${apiKey}`,
         {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            searchStringsArray: [query],
-            locationQuery: location,
-            maxCrawledPlacesPerSearch: Number(maxLeads),
-            maximumLeadsEnrichmentRecords: Number(maxLeads),
-            scrapeCompanyContacts: true,
-            language: 'en',
-          }),
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
         }
       );
 
@@ -108,13 +136,13 @@ function App() {
 
       setStatusMessage('Scraping in progress... This may take a minute or two.');
 
-      // 2. Poll for Status
+      // 3. Poll for Status
       let runStatus = startData.data.status;
       while (runStatus === 'READY' || runStatus === 'RUNNING') {
         await sleep(5000); // Poll every 5 seconds
         
         const statusRes = await fetch(
-          `https://api.apify.com/v2/acts/compass~crawler-google-places/runs/${runId}?token=${apiKey}`
+          `https://api.apify.com/v2/acts/${actorId}/runs/${runId}?token=${apiKey}`
         );
         
         if (statusRes.ok) {
@@ -125,14 +153,13 @@ function App() {
             throw new Error(`The scraping run ended with status: ${runStatus}`);
           }
         } else {
-          // If polling fails temporarily, we just continue in the next loop
           console.warn('Failed to fetch run status, retrying...');
         }
       }
 
       setStatusMessage('Run completed! Fetching leads data...');
 
-      // 3. Fetch Dataset Items
+      // 4. Fetch Dataset Items
       const itemsRes = await fetch(
         `https://api.apify.com/v2/datasets/${defaultDatasetId}/items?token=${apiKey}`
       );
@@ -153,14 +180,69 @@ function App() {
     }
   };
 
+  const costPerLead = scraperType === 'apollo' ? 0.0015 : 0.005; // $1.5/1k vs ~$5/1k
+  const costSummaryLabel = scraperType === 'apollo' ? '*Based on $1.5 per 1000 leads' : '*Based on approx $5 per 1000 leads';
+
   return (
     <div className="app-container">
       <header className="header">
         <h1>LeadFlow Pro</h1>
-        <p>Automated Google Maps Lead Generation powered by Apify</p>
+        <p>Automated Lead Generation powered by Apify</p>
       </header>
 
       <main>
+        {/* Scraper Selector */}
+        <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', justifyContent: 'center' }}>
+          <button
+            type="button"
+            onClick={() => setScraperType('google-maps')}
+            style={{
+              padding: '1rem 2rem',
+              borderRadius: 'var(--radius-lg)',
+              border: `2px solid ${scraperType === 'google-maps' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+              background: scraperType === 'google-maps' ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              fontSize: '1rem',
+              fontWeight: 600,
+              transition: 'var(--transition)'
+            }}
+          >
+            <Map size={20} color={scraperType === 'google-maps' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
+            Google Maps Scraper
+          </button>
+          
+          <button
+            type="button"
+            onClick={() => setScraperType('apollo')}
+            style={{
+              padding: '1rem 2rem',
+              borderRadius: 'var(--radius-lg)',
+              border: `2px solid ${scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+              background: scraperType === 'apollo' ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              fontSize: '1rem',
+              fontWeight: 600,
+              transition: 'var(--transition)'
+            }}
+          >
+            <Briefcase size={20} color={scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
+            <div style={{ textAlign: 'left' }}>
+              <div>✨ Leads Finder</div>
+              <div style={{ fontSize: '0.75rem', color: scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)', fontWeight: 400 }}>
+                $1.5/1k leads with Emails [Apollo Alt]
+              </div>
+            </div>
+          </button>
+        </div>
+
         {/* Configuration Card */}
         <section className="glass-card">
           <form onSubmit={handleGenerateLeads}>
@@ -182,14 +264,14 @@ function App() {
               </div>
 
               <div className="form-group">
-                <label>Search Keyword</label>
+                <label>{scraperType === 'apollo' ? 'Job Title / Keyword' : 'Search Keyword'}</label>
                 <div style={{ position: 'relative' }}>
                   <Search size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
                   <input
                     type="text"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    placeholder="e.g. Plumbers"
+                    placeholder={scraperType === 'apollo' ? "e.g. Marketing Director" : "e.g. Plumbers"}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     required
@@ -205,7 +287,7 @@ function App() {
                     type="text"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    placeholder="e.g. Austin, TX"
+                    placeholder={scraperType === 'apollo' ? "e.g. United States" : "e.g. Austin, TX"}
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
                     required
@@ -220,7 +302,7 @@ function App() {
                   <input
                     type="number"
                     min="1"
-                    max="1000"
+                    max="50000"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
                     value={maxLeads}
@@ -235,10 +317,10 @@ function App() {
               <div>
                 <strong style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Estimated Cost</strong>
                 <span style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--success)' }}>
-                  ${(maxLeads * 0.005).toFixed(2)}
+                  ${(maxLeads * costPerLead).toFixed(2)}
                 </span>
               </div>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>*Based on approx $5 per 1000 leads</span>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{costSummaryLabel}</span>
             </div>
 
             {error && (
@@ -281,74 +363,98 @@ function App() {
               <table>
                 <thead>
                   <tr>
-                    <th>Business Name</th>
-                    <th>Category</th>
-                    <th>Rating</th>
+                    <th>{scraperType === 'apollo' ? 'Contact / Company' : 'Business Name'}</th>
+                    <th>{scraperType === 'apollo' ? 'Job Title' : 'Category'}</th>
+                    {scraperType === 'google-maps' && <th>Rating</th>}
                     <th>Phone</th>
                     <th>Emails</th>
-                    <th>Website</th>
-                    <th>Address</th>
+                    <th>{scraperType === 'apollo' ? 'LinkedIn' : 'Website'}</th>
+                    <th>{scraperType === 'google-maps' && 'Address'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {leads.map((lead, index) => (
-                    <tr key={index}>
-                      <td style={{ fontWeight: 500 }}>
-                        {lead.url ? (
-                          <a href={lead.url} target="_blank" rel="noopener noreferrer" className="link">
-                            {lead.title || 'N/A'}
-                          </a>
-                        ) : (
-                          lead.title || 'N/A'
+                  {leads.map((lead, index) => {
+                    const emailStr = lead.email || lead.personal_email;
+                    const emailsArr = lead.emails || [];
+                    const name = lead.title || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : 'N/A');
+                    const link = lead.url || lead.website || lead.linkedin_url;
+                    
+                    return (
+                      <tr key={index}>
+                        <td style={{ fontWeight: 500 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            {link ? (
+                              <a href={link} target="_blank" rel="noopener noreferrer" className="link">
+                                {name}
+                              </a>
+                            ) : (
+                              name
+                            )}
+                            {scraperType === 'apollo' && lead.company_name && lead.first_name && (
+                              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                                @ {lead.company_name}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>{lead.categoryName || lead.job_title || 'N/A'}</td>
+                        
+                        {scraperType === 'google-maps' && (
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <Star size={14} color="#fbbf24" />
+                              {lead.totalScore ? lead.totalScore.toFixed(1) : 'N/A'} 
+                              <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                                ({lead.reviewsCount || 0})
+                              </span>
+                            </div>
+                          </td>
                         )}
-                      </td>
-                      <td>{lead.categoryName || 'N/A'}</td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Star size={14} color="#fbbf24" />
-                          {lead.totalScore ? lead.totalScore.toFixed(1) : 'N/A'} 
-                          <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                            ({lead.reviewsCount || 0})
-                          </span>
-                        </div>
-                      </td>
-                      <td>
-                        {lead.phone ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            <Phone size={14} color="var(--text-muted)" />
-                            <a href={`tel:${lead.phoneUnformatted || lead.phone}`} className="link">
-                              {lead.phone}
+                        
+                        <td>
+                          {lead.phone ? (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <Phone size={14} color="var(--text-muted)" />
+                              <a href={`tel:${lead.phoneUnformatted || lead.phone}`} className="link">
+                                {lead.phone}
+                              </a>
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>N/A</span>
+                          )}
+                        </td>
+                        
+                        <td>
+                          {emailStr || emailsArr.length > 0 ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '0.85rem' }}>
+                              {emailStr && <span>{emailStr}</span>}
+                              {emailsArr.map((em, idx) => (
+                                <span key={idx}>{em}</span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>N/A</span>
+                          )}
+                        </td>
+                        
+                        <td>
+                          {link ? (
+                            <a href={link} target="_blank" rel="noopener noreferrer" className="link" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              {scraperType === 'apollo' ? 'Profile' : 'Visit'} <ExternalLink size={14} />
                             </a>
-                          </div>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>N/A</span>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>N/A</span>
+                          )}
+                        </td>
+                        
+                        {scraperType === 'google-maps' && (
+                          <td style={{ maxWidth: '250px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.address}>
+                            {lead.address || 'N/A'}
+                          </td>
                         )}
-                      </td>
-                      <td>
-                        {lead.email || (lead.emails && lead.emails.length > 0) ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '0.85rem' }}>
-                            {lead.email ? <span>{lead.email}</span> : lead.emails?.map((email, idx) => (
-                              <span key={idx}>{email}</span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>N/A</span>
-                        )}
-                      </td>
-                      <td>
-                        {lead.website ? (
-                          <a href={lead.website} target="_blank" rel="noopener noreferrer" className="link" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            Visit <ExternalLink size={14} />
-                          </a>
-                        ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>N/A</span>
-                        )}
-                      </td>
-                      <td style={{ maxWidth: '250px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.address}>
-                        {lead.address || 'N/A'}
-                      </td>
-                    </tr>
-                  ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
