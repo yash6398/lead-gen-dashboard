@@ -364,6 +364,10 @@ function App() {
           </div>
         )}
       </main>
+
+      <footer style={{ textAlign: 'center', marginTop: 'auto', paddingTop: '3rem', paddingBottom: '1rem', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+        <p>Powered by <strong style={{ color: 'var(--text-primary)' }}>Tejantra</strong></p>
+      </footer>
     </div>
   );
 }
