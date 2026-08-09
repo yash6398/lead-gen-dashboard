@@ -114,62 +114,69 @@ function App() {
           searchUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query + ' ' + location)}`;
         }
 
-        const startRes = await fetch(
-          `/api/brightdata/datasets/v3/trigger?dataset_id=${datasetId}&format=json`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${apiToken}`
-            },
-            body: JSON.stringify([{ url: searchUrl }])
-          }
-        );
+        const isDca = datasetId.startsWith('c_');
+        const triggerEndpoint = isDca
+          ? `/api/brightdata/dca/trigger?collector=${datasetId}&queue_next=1`
+          : `/api/brightdata/datasets/v3/trigger?dataset_id=${datasetId}&format=json`;
+
+        const startRes = await fetch(triggerEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiToken}`
+          },
+          body: JSON.stringify([{ url: searchUrl }])
+        });
 
         if (!startRes.ok) {
           const errText = await startRes.text();
-          let errObj = {};
+          let errObj: any = {};
           try { errObj = JSON.parse(errText); } catch(e) {}
           const errorDetail = errObj.error || errObj.message || errText || 'Unknown error';
           throw new Error(`Bright Data Error: ${errorDetail}`);
         }
 
         const startData = await startRes.json();
-        const snapshotId = startData.snapshot_id;
-        if (!snapshotId) throw new Error('Failed to get snapshot ID from Bright Data.');
+        const snapshotId = isDca ? startData.collection_id : startData.snapshot_id;
+        if (!snapshotId) throw new Error('Failed to get tracking ID from Bright Data.');
 
         setStatusMessage('Bright Data scraping in progress... Polling for results.');
 
         // Poll Progress
         let isReady = false;
+        let itemsData = [];
+        
         while (!isReady) {
           await sleep(5000);
-          const progRes = await fetch(
-            `/api/brightdata/datasets/v3/progress/${snapshotId}`,
-            { headers: { 'Authorization': `Bearer ${apiToken}` } }
-          );
           
-          if (progRes.ok) {
-            const progData = await progRes.json();
-            if (progData.status === 'ready') {
-              isReady = true;
-            } else if (progData.status === 'failed') {
-              throw new Error('Bright Data scraping failed.');
+          if (isDca) {
+            const progRes = await fetch(`/api/brightdata/dca/dataset?id=${snapshotId}`, { headers: { 'Authorization': `Bearer ${apiToken}` } });
+            if (progRes.ok) {
+              const progData = await progRes.json();
+              if (Array.isArray(progData)) {
+                itemsData = progData;
+                isReady = true;
+              } else if (progData.status === 'failed') {
+                throw new Error('Bright Data scraping failed: ' + (progData.message || ''));
+              }
+            }
+          } else {
+            const progRes = await fetch(`/api/brightdata/datasets/v3/progress/${snapshotId}`, { headers: { 'Authorization': `Bearer ${apiToken}` } });
+            if (progRes.ok) {
+              const progData = await progRes.json();
+              if (progData.status === 'ready') {
+                isReady = true;
+                const snapRes = await fetch(`/api/brightdata/datasets/v3/snapshot/${snapshotId}?format=json`, { headers: { 'Authorization': `Bearer ${apiToken}` } });
+                if (!snapRes.ok) throw new Error('Failed to fetch the resulting dataset from Bright Data.');
+                itemsData = await snapRes.json();
+              } else if (progData.status === 'failed') {
+                throw new Error('Bright Data scraping failed.');
+              }
             }
           }
         }
 
-        setStatusMessage('Run completed! Fetching Bright Data leads...');
-
-        // Fetch Snapshot
-        const snapRes = await fetch(
-          `/api/brightdata/datasets/v3/snapshot/${snapshotId}?format=json`,
-          { headers: { 'Authorization': `Bearer ${apiToken}` } }
-        );
-
-        if (!snapRes.ok) throw new Error('Failed to fetch the resulting dataset from Bright Data.');
-        
-        const itemsData = await snapRes.json();
+        setStatusMessage('Run completed! Rendering Bright Data leads...');
         setLeads(itemsData);
         
       } else {
