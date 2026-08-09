@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase } from 'lucide-react';
+import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase, Filter } from 'lucide-react';
 import './index.css';
 
 // Type definitions
@@ -35,6 +35,10 @@ function App() {
   const [query, setQuery] = useState('Restaurant');
   const [location, setLocation] = useState('New York, NY');
   const [maxLeads, setMaxLeads] = useState(10);
+
+  // Advanced Apollo Filters
+  const [seniority, setSeniority] = useState('');
+  const [employeeRange, setEmployeeRange] = useState('');
 
   // Execution State
   const [isLoading, setIsLoading] = useState(false);
@@ -113,6 +117,14 @@ function App() {
           max_result: Number(maxLeads),
           fetch_count: Number(maxLeads)
         };
+
+        // Add advanced filters if selected
+        if (seniority) {
+          requestBody.seniority_level = [seniority];
+        }
+        if (employeeRange) {
+          requestBody.companyEmployeeRanges = [employeeRange];
+        }
       }
 
       // 2. Start the Actor Run
@@ -180,7 +192,7 @@ function App() {
     }
   };
 
-  const costPerLead = scraperType === 'apollo' ? 0.0015 : 0.005; // $1.5/1k vs ~$5/1k
+  const costPerLead = scraperType === 'apollo' ? 0.0015 : 0.005; 
   const costSummaryLabel = scraperType === 'apollo' ? '*Based on $1.5 per 1000 leads' : '*Based on approx $5 per 1000 leads';
 
   return (
@@ -192,7 +204,7 @@ function App() {
 
       <main>
         {/* Scraper Selector */}
-        <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', justifyContent: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setScraperType('google-maps')}
@@ -313,7 +325,63 @@ function App() {
               </div>
             </div>
 
-            <div style={{ marginBottom: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.05)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            {/* Advanced Filters (Apollo Only) */}
+            {scraperType === 'apollo' && (
+              <div style={{ 
+                marginTop: '1.5rem', 
+                padding: '1.5rem', 
+                background: 'rgba(99, 102, 241, 0.05)', 
+                border: '1px solid rgba(99, 102, 241, 0.2)',
+                borderRadius: 'var(--radius-md)' 
+              }}>
+                <h3 style={{ fontSize: '1rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-primary)' }}>
+                  <Filter size={18} />
+                  Advanced Apollo Filters
+                </h3>
+                <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+                  <div className="form-group">
+                    <label>Seniority Level</label>
+                    <select 
+                      className="input-field" 
+                      style={{ width: '100%' }}
+                      value={seniority}
+                      onChange={(e) => setSeniority(e.target.value)}
+                    >
+                      <option value="">Any Seniority</option>
+                      <option value="Founder">Founder</option>
+                      <option value="C-Level">C-Level</option>
+                      <option value="VP">VP</option>
+                      <option value="Director">Director</option>
+                      <option value="Manager">Manager</option>
+                      <option value="Senior">Senior</option>
+                      <option value="Entry">Entry</option>
+                    </select>
+                  </div>
+                  
+                  <div className="form-group">
+                    <label>Company Size</label>
+                    <select 
+                      className="input-field" 
+                      style={{ width: '100%' }}
+                      value={employeeRange}
+                      onChange={(e) => setEmployeeRange(e.target.value)}
+                    >
+                      <option value="">Any Size</option>
+                      <option value="1,10">1-10 employees</option>
+                      <option value="11,50">11-50 employees</option>
+                      <option value="51,200">51-200 employees</option>
+                      <option value="201,500">201-500 employees</option>
+                      <option value="501,1000">501-1000 employees</option>
+                      <option value="1001,5000">1001-5000 employees</option>
+                      <option value="5001,10000">5001-10000 employees</option>
+                      <option value="10001">10001+ employees</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div style={{ marginTop: '1.5rem', marginBottom: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.05)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <strong style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Estimated Cost</strong>
                 <span style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--success)' }}>
