@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase, Filter } from 'lucide-react';
+import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase, Filter, Database } from 'lucide-react';
 import './index.css';
 
 // Type definitions
@@ -28,10 +28,11 @@ interface Lead {
 
 function App() {
   // Scraper Type
-  const [scraperType, setScraperType] = useState<'google-maps' | 'apollo'>('google-maps');
+  const [scraperType, setScraperType] = useState<'google-maps' | 'apollo' | 'brightdata'>('google-maps');
 
   // Form State
-  const [apiKey, setApiKey] = useState('');
+  const [apiToken, setApiToken] = useState('');
+  const [datasetId, setDatasetId] = useState(''); // Only used for Bright Data
   const [query, setQuery] = useState('Restaurant');
   const [location, setLocation] = useState('New York, NY');
   const [maxLeads, setMaxLeads] = useState(10);
@@ -87,103 +88,152 @@ function App() {
 
   const handleGenerateLeads = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey || !query || !location) {
+    if (!apiToken || !query || !location) {
       setError('Please fill out all required fields.');
+      return;
+    }
+    
+    if (scraperType === 'brightdata' && !datasetId) {
+      setError('Dataset ID is required for Bright Data.');
       return;
     }
 
     setError(null);
     setIsLoading(true);
     setLeads([]);
-    setStatusMessage('Starting Apify Actor...');
+    setStatusMessage(`Starting ${scraperType === 'brightdata' ? 'Bright Data' : 'Apify'} Actor...`);
 
     try {
-      // 1. Determine Actor Endpoint & Body based on type
-      let actorId = 'compass~crawler-google-places';
-      let requestBody: any = {
-        searchStringsArray: [query],
-        locationQuery: location,
-        maxCrawledPlacesPerSearch: Number(maxLeads),
-        maximumLeadsEnrichmentRecords: Number(maxLeads),
-        scrapeCompanyContacts: true,
-        language: 'en',
-      };
+      if (scraperType === 'brightdata') {
+        // --- BRIGHT DATA FLOW ---
+        const searchUrl = `https://www.google.com/maps/search/${encodeURIComponent(query + ' in ' + location)}`;
+        const startRes = await fetch(
+          `https://api.brightdata.com/datasets/v3/trigger?dataset_id=${datasetId}&format=json`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${apiToken}`
+            },
+            body: JSON.stringify([{ url: searchUrl }])
+          }
+        );
 
-      if (scraperType === 'apollo') {
-        actorId = 'code_crafter~leads-finder';
-        requestBody = {
-          jobTitles: [query],
-          locations: [location],
-          max_result: Number(maxLeads),
-          fetch_count: Number(maxLeads)
+        if (!startRes.ok) {
+          const errData = await startRes.json().catch(() => ({}));
+          throw new Error(errData.error || 'Failed to trigger Bright Data scraper. Check your API Key and Dataset ID.');
+        }
+
+        const startData = await startRes.json();
+        const snapshotId = startData.snapshot_id;
+        if (!snapshotId) throw new Error('Failed to get snapshot ID from Bright Data.');
+
+        setStatusMessage('Bright Data scraping in progress... Polling for results.');
+
+        // Poll Progress
+        let isReady = false;
+        while (!isReady) {
+          await sleep(5000);
+          const progRes = await fetch(
+            `https://api.brightdata.com/datasets/v3/progress/${snapshotId}`,
+            { headers: { 'Authorization': `Bearer ${apiToken}` } }
+          );
+          
+          if (progRes.ok) {
+            const progData = await progRes.json();
+            if (progData.status === 'ready') {
+              isReady = true;
+            } else if (progData.status === 'failed') {
+              throw new Error('Bright Data scraping failed.');
+            }
+          }
+        }
+
+        setStatusMessage('Run completed! Fetching Bright Data leads...');
+
+        // Fetch Snapshot
+        const snapRes = await fetch(
+          `https://api.brightdata.com/datasets/v3/snapshot/${snapshotId}?format=json`,
+          { headers: { 'Authorization': `Bearer ${apiToken}` } }
+        );
+
+        if (!snapRes.ok) throw new Error('Failed to fetch the resulting dataset from Bright Data.');
+        
+        const itemsData = await snapRes.json();
+        setLeads(itemsData);
+        
+      } else {
+        // --- APIFY FLOW ---
+        let actorId = 'compass~crawler-google-places';
+        let requestBody: any = {
+          searchStringsArray: [query],
+          locationQuery: location,
+          maxCrawledPlacesPerSearch: Number(maxLeads),
+          maximumLeadsEnrichmentRecords: Number(maxLeads),
+          scrapeCompanyContacts: true,
+          language: 'en',
         };
 
-        // Add advanced filters if selected
-        if (seniority) {
-          requestBody.seniority_level = [seniority];
+        if (scraperType === 'apollo') {
+          actorId = 'code_crafter~leads-finder';
+          requestBody = {
+            jobTitles: [query],
+            locations: [location],
+            max_result: Number(maxLeads),
+            fetch_count: Number(maxLeads)
+          };
+          if (seniority) requestBody.seniority_level = [seniority];
+          if (employeeRange) requestBody.companyEmployeeRanges = [employeeRange];
         }
-        if (employeeRange) {
-          requestBody.companyEmployeeRanges = [employeeRange];
+
+        const startRes = await fetch(
+          `https://api.apify.com/v2/acts/${actorId}/runs?token=${apiToken}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          }
+        );
+
+        if (!startRes.ok) {
+          const errorData = await startRes.json().catch(() => ({}));
+          throw new Error(errorData.error?.message || 'Failed to start the Apify actor. Check your API token.');
         }
-      }
 
-      // 2. Start the Actor Run
-      const startRes = await fetch(
-        `https://api.apify.com/v2/acts/${actorId}/runs?token=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
+        const startData = await startRes.json();
+        const runId = startData.data.id;
+        const defaultDatasetId = startData.data.defaultDatasetId;
+
+        setStatusMessage('Scraping in progress... This may take a minute or two.');
+
+        let runStatus = startData.data.status;
+        while (runStatus === 'READY' || runStatus === 'RUNNING') {
+          await sleep(5000); 
+          const statusRes = await fetch(
+            `https://api.apify.com/v2/acts/${actorId}/runs/${runId}?token=${apiToken}`
+          );
+          if (statusRes.ok) {
+            const statusData = await statusRes.json();
+            runStatus = statusData.data.status;
+            if (runStatus === 'FAILED' || runStatus === 'ABORTED' || runStatus === 'TIMED-OUT') {
+              throw new Error(`The scraping run ended with status: ${runStatus}`);
+            }
+          }
         }
-      );
 
-      if (!startRes.ok) {
-        const errorData = await startRes.json().catch(() => ({}));
-        throw new Error(errorData.error?.message || 'Failed to start the Apify actor. Check your API token.');
-      }
+        setStatusMessage('Run completed! Fetching leads data...');
 
-      const startData = await startRes.json();
-      const runId = startData.data.id;
-      const defaultDatasetId = startData.data.defaultDatasetId;
-
-      setStatusMessage('Scraping in progress... This may take a minute or two.');
-
-      // 3. Poll for Status
-      let runStatus = startData.data.status;
-      while (runStatus === 'READY' || runStatus === 'RUNNING') {
-        await sleep(5000); // Poll every 5 seconds
-        
-        const statusRes = await fetch(
-          `https://api.apify.com/v2/acts/${actorId}/runs/${runId}?token=${apiKey}`
+        const itemsRes = await fetch(
+          `https://api.apify.com/v2/datasets/${defaultDatasetId}/items?token=${apiToken}`
         );
         
-        if (statusRes.ok) {
-          const statusData = await statusRes.json();
-          runStatus = statusData.data.status;
-          
-          if (runStatus === 'FAILED' || runStatus === 'ABORTED' || runStatus === 'TIMED-OUT') {
-            throw new Error(`The scraping run ended with status: ${runStatus}`);
-          }
-        } else {
-          console.warn('Failed to fetch run status, retrying...');
-        }
+        if (!itemsRes.ok) throw new Error('Failed to fetch the resulting dataset.');
+
+        const itemsData = await itemsRes.json();
+        setLeads(itemsData);
       }
-
-      setStatusMessage('Run completed! Fetching leads data...');
-
-      // 4. Fetch Dataset Items
-      const itemsRes = await fetch(
-        `https://api.apify.com/v2/datasets/${defaultDatasetId}/items?token=${apiKey}`
-      );
       
-      if (!itemsRes.ok) {
-        throw new Error('Failed to fetch the resulting dataset.');
-      }
-
-      const itemsData = await itemsRes.json();
-      setLeads(itemsData);
       setStatusMessage('');
-      
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred.');
       setStatusMessage('');
@@ -192,14 +242,19 @@ function App() {
     }
   };
 
-  const costPerLead = scraperType === 'apollo' ? 0.0015 : 0.005; 
-  const costSummaryLabel = scraperType === 'apollo' ? '*Based on $1.5 per 1000 leads' : '*Based on approx $5 per 1000 leads';
+  const getCostSummary = () => {
+    if (scraperType === 'apollo') return { cost: maxLeads * 0.0015, label: '*Based on $1.5 per 1000 leads' };
+    if (scraperType === 'brightdata') return { cost: maxLeads * 0.003, label: '*Based on Bright Data standard rates' };
+    return { cost: maxLeads * 0.005, label: '*Based on approx $5 per 1000 leads' };
+  };
+
+  const costData = getCostSummary();
 
   return (
     <div className="app-container">
       <header className="header">
         <h1>LeadFlow Pro</h1>
-        <p>Automated Lead Generation powered by Apify</p>
+        <p>Automated Lead Generation powered by Apify & Bright Data</p>
       </header>
 
       <main>
@@ -209,7 +264,7 @@ function App() {
             type="button"
             onClick={() => setScraperType('google-maps')}
             style={{
-              padding: '1rem 2rem',
+              padding: '1rem 1.5rem',
               borderRadius: 'var(--radius-lg)',
               border: `2px solid ${scraperType === 'google-maps' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
               background: scraperType === 'google-maps' ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-glass)',
@@ -218,20 +273,20 @@ function App() {
               display: 'flex',
               alignItems: 'center',
               gap: '0.75rem',
-              fontSize: '1rem',
+              fontSize: '0.95rem',
               fontWeight: 600,
               transition: 'var(--transition)'
             }}
           >
-            <Map size={20} color={scraperType === 'google-maps' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
-            Google Maps Scraper
+            <Map size={18} color={scraperType === 'google-maps' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
+            Apify Maps
           </button>
           
           <button
             type="button"
             onClick={() => setScraperType('apollo')}
             style={{
-              padding: '1rem 2rem',
+              padding: '1rem 1.5rem',
               borderRadius: 'var(--radius-lg)',
               border: `2px solid ${scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
               background: scraperType === 'apollo' ? 'rgba(99, 102, 241, 0.1)' : 'var(--bg-glass)',
@@ -240,18 +295,40 @@ function App() {
               display: 'flex',
               alignItems: 'center',
               gap: '0.75rem',
-              fontSize: '1rem',
+              fontSize: '0.95rem',
               fontWeight: 600,
               transition: 'var(--transition)'
             }}
           >
-            <Briefcase size={20} color={scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
+            <Briefcase size={18} color={scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)'} />
             <div style={{ textAlign: 'left' }}>
               <div>✨ Leads Finder</div>
-              <div style={{ fontSize: '0.75rem', color: scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)', fontWeight: 400 }}>
-                $1.5/1k leads with Emails [Apollo Alt]
+              <div style={{ fontSize: '0.7rem', color: scraperType === 'apollo' ? 'var(--accent-primary)' : 'var(--text-muted)', fontWeight: 400 }}>
+                $1.5/1k leads
               </div>
             </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setScraperType('brightdata')}
+            style={{
+              padding: '1rem 1.5rem',
+              borderRadius: 'var(--radius-lg)',
+              border: `2px solid ${scraperType === 'brightdata' ? '#007FFF' : 'var(--border-color)'}`,
+              background: scraperType === 'brightdata' ? 'rgba(0, 127, 255, 0.1)' : 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              fontSize: '0.95rem',
+              fontWeight: 600,
+              transition: 'var(--transition)'
+            }}
+          >
+            <Database size={18} color={scraperType === 'brightdata' ? '#007FFF' : 'var(--text-muted)'} />
+            Bright Data Maps
           </button>
         </div>
 
@@ -260,20 +337,38 @@ function App() {
           <form onSubmit={handleGenerateLeads}>
             <div className="form-grid">
               <div className="form-group">
-                <label>Apify API Token</label>
+                <label>{scraperType === 'brightdata' ? 'Bright Data API Token' : 'Apify API Token'}</label>
                 <div style={{ position: 'relative' }}>
                   <Key size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
                   <input
                     type="password"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    placeholder="apify_api_..."
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={scraperType === 'brightdata' ? 'Bright Data API token...' : 'apify_api_...'}
+                    value={apiToken}
+                    onChange={(e) => setApiToken(e.target.value)}
                     required
                   />
                 </div>
               </div>
+
+              {scraperType === 'brightdata' && (
+                <div className="form-group">
+                  <label>Dataset ID</label>
+                  <div style={{ position: 'relative' }}>
+                    <Database size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
+                    <input
+                      type="text"
+                      className="input-field"
+                      style={{ paddingLeft: '2.5rem', width: '100%' }}
+                      placeholder="e.g. j39djs02kd..."
+                      value={datasetId}
+                      onChange={(e) => setDatasetId(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="form-group">
                 <label>{scraperType === 'apollo' ? 'Job Title / Keyword' : 'Search Keyword'}</label>
@@ -385,10 +480,10 @@ function App() {
               <div>
                 <strong style={{ display: 'block', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>Estimated Cost</strong>
                 <span style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--success)' }}>
-                  ${(maxLeads * costPerLead).toFixed(2)}
+                  ${costData.cost.toFixed(2)}
                 </span>
               </div>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{costSummaryLabel}</span>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{costData.label}</span>
             </div>
 
             {error && (
@@ -433,11 +528,11 @@ function App() {
                   <tr>
                     <th>{scraperType === 'apollo' ? 'Contact / Company' : 'Business Name'}</th>
                     <th>{scraperType === 'apollo' ? 'Job Title' : 'Category'}</th>
-                    {scraperType === 'google-maps' && <th>Rating</th>}
+                    {scraperType !== 'apollo' && <th>Rating</th>}
                     <th>Phone</th>
                     <th>Emails</th>
                     <th>{scraperType === 'apollo' ? 'LinkedIn' : 'Website'}</th>
-                    <th>{scraperType === 'google-maps' && 'Address'}</th>
+                    {scraperType !== 'apollo' && <th>Address</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -467,7 +562,7 @@ function App() {
                         </td>
                         <td>{lead.categoryName || lead.job_title || 'N/A'}</td>
                         
-                        {scraperType === 'google-maps' && (
+                        {scraperType !== 'apollo' && (
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <Star size={14} color="#fbbf24" />
@@ -515,7 +610,7 @@ function App() {
                           )}
                         </td>
                         
-                        {scraperType === 'google-maps' && (
+                        {scraperType !== 'apollo' && (
                           <td style={{ maxWidth: '250px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.address}>
                             {lead.address || 'N/A'}
                           </td>
