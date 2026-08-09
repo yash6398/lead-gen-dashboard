@@ -32,8 +32,9 @@ function App() {
   const [scraperType, setScraperType] = useState<'google-maps' | 'apollo' | 'brightdata' | 'linkedin'>('google-maps');
 
   // Form State
-  const [apiToken, setApiToken] = useState('');
-  const [datasetId, setDatasetId] = useState(''); // Only used for Bright Data
+  const [apifyToken, setApifyToken] = useState('');
+  const [brightDataToken, setBrightDataToken] = useState('38b68f1d-c520-43c6-9558-ebfc536360c4');
+  const [datasetId, setDatasetId] = useState('c_msltsqkn25kzpvibne'); // Only used for Bright Data
   const [query, setQuery] = useState('Restaurant');
   const [location, setLocation] = useState('New York, NY');
   const [maxLeads, setMaxLeads] = useState(10);
@@ -89,12 +90,19 @@ function App() {
 
   const handleGenerateLeads = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    setLeads([]);
+
+    const isBrightData = scraperType === 'brightdata' || scraperType === 'linkedin';
+    const apiToken = isBrightData ? brightDataToken : apifyToken;
+
     if (!apiToken || !query || !location) {
       setError('Please fill out all required fields.');
       return;
     }
     
-    if ((scraperType === 'brightdata' || scraperType === 'linkedin') && !datasetId) {
+    if (isBrightData && !datasetId) {
       setError('Dataset ID is required for Bright Data APIs.');
       return;
     }
@@ -386,8 +394,8 @@ function App() {
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
                     placeholder={isBrightData ? 'Bright Data API token...' : 'apify_api_...'}
-                    value={apiToken}
-                    onChange={(e) => setApiToken(e.target.value)}
+                    value={isBrightData ? brightDataToken : apifyToken}
+                    onChange={(e) => isBrightData ? setBrightDataToken(e.target.value) : setApifyToken(e.target.value)}
                     required
                   />
                 </div>
