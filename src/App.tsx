@@ -127,8 +127,11 @@ function App() {
         );
 
         if (!startRes.ok) {
-          const errData = await startRes.json().catch(() => ({}));
-          throw new Error(errData.error || 'Failed to trigger Bright Data scraper. Check your API Key and Dataset ID.');
+          const errText = await startRes.text();
+          let errObj = {};
+          try { errObj = JSON.parse(errText); } catch(e) {}
+          const errorDetail = errObj.error || errObj.message || errText || 'Unknown error';
+          throw new Error(`Bright Data Error: ${errorDetail}`);
         }
 
         const startData = await startRes.json();
