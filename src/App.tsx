@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase, Filter, Database } from 'lucide-react';
+import { Search, MapPin, Hash, Key, Play, AlertCircle, Inbox, ExternalLink, Phone, Star, Download, Map, Briefcase, Filter, Database, Users } from 'lucide-react';
 import './index.css';
 
 // Type definitions
@@ -16,9 +16,10 @@ interface Lead {
   email?: string;
   emails?: string[];
   
-  // Apollo Alternative fields
+  // Apollo Alternative & LinkedIn fields
   first_name?: string;
   last_name?: string;
+  name?: string;
   company?: string;
   company_name?: string;
   job_title?: string;
@@ -28,7 +29,7 @@ interface Lead {
 
 function App() {
   // Scraper Type
-  const [scraperType, setScraperType] = useState<'google-maps' | 'apollo' | 'brightdata'>('google-maps');
+  const [scraperType, setScraperType] = useState<'google-maps' | 'apollo' | 'brightdata' | 'linkedin'>('google-maps');
 
   // Form State
   const [apiToken, setApiToken] = useState('');
@@ -57,7 +58,7 @@ function App() {
     
     for (const lead of leads) {
       const emailStr = lead.email || lead.personal_email || (lead.emails && lead.emails.length > 0 ? lead.emails.join('; ') : '');
-      const name = lead.title || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : '');
+      const name = lead.title || lead.name || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : '');
       const category = lead.categoryName || lead.job_title || '';
       const website = lead.website || lead.linkedin_url || lead.url || '';
 
@@ -93,20 +94,26 @@ function App() {
       return;
     }
     
-    if (scraperType === 'brightdata' && !datasetId) {
-      setError('Dataset ID is required for Bright Data.');
+    if ((scraperType === 'brightdata' || scraperType === 'linkedin') && !datasetId) {
+      setError('Dataset ID is required for Bright Data APIs.');
       return;
     }
 
     setError(null);
     setIsLoading(true);
     setLeads([]);
-    setStatusMessage(`Starting ${scraperType === 'brightdata' ? 'Bright Data' : 'Apify'} Actor...`);
+    setStatusMessage(`Starting ${scraperType === 'brightdata' || scraperType === 'linkedin' ? 'Bright Data' : 'Apify'} Actor...`);
 
     try {
-      if (scraperType === 'brightdata') {
+      if (scraperType === 'brightdata' || scraperType === 'linkedin') {
         // --- BRIGHT DATA FLOW ---
-        const searchUrl = `https://www.google.com/maps/search/${encodeURIComponent(query + ' in ' + location)}`;
+        let searchUrl = '';
+        if (scraperType === 'brightdata') {
+          searchUrl = `https://www.google.com/maps/search/${encodeURIComponent(query + ' in ' + location)}`;
+        } else {
+          searchUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query + ' ' + location)}`;
+        }
+
         const startRes = await fetch(
           `https://api.brightdata.com/datasets/v3/trigger?dataset_id=${datasetId}&format=json`,
           {
@@ -244,11 +251,13 @@ function App() {
 
   const getCostSummary = () => {
     if (scraperType === 'apollo') return { cost: maxLeads * 0.0015, label: '*Based on $1.5 per 1000 leads' };
-    if (scraperType === 'brightdata') return { cost: maxLeads * 0.003, label: '*Based on Bright Data standard rates' };
+    if (scraperType === 'brightdata') return { cost: maxLeads * 0.003, label: '*Based on Bright Data Maps rates' };
+    if (scraperType === 'linkedin') return { cost: maxLeads * 0.015, label: '*Based on Bright Data LinkedIn rates' };
     return { cost: maxLeads * 0.005, label: '*Based on approx $5 per 1000 leads' };
   };
 
   const costData = getCostSummary();
+  const isBrightData = scraperType === 'brightdata' || scraperType === 'linkedin';
 
   return (
     <div className="app-container">
@@ -330,6 +339,28 @@ function App() {
             <Database size={18} color={scraperType === 'brightdata' ? '#007FFF' : 'var(--text-muted)'} />
             Bright Data Maps
           </button>
+
+          <button
+            type="button"
+            onClick={() => setScraperType('linkedin')}
+            style={{
+              padding: '1rem 1.5rem',
+              borderRadius: 'var(--radius-lg)',
+              border: `2px solid ${scraperType === 'linkedin' ? '#0072b1' : 'var(--border-color)'}`,
+              background: scraperType === 'linkedin' ? 'rgba(0, 114, 177, 0.1)' : 'var(--bg-glass)',
+              color: 'var(--text-primary)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              fontSize: '0.95rem',
+              fontWeight: 600,
+              transition: 'var(--transition)'
+            }}
+          >
+            <Users size={18} color={scraperType === 'linkedin' ? '#0072b1' : 'var(--text-muted)'} />
+            LinkedIn Scraper
+          </button>
         </div>
 
         {/* Configuration Card */}
@@ -337,14 +368,14 @@ function App() {
           <form onSubmit={handleGenerateLeads}>
             <div className="form-grid">
               <div className="form-group">
-                <label>{scraperType === 'brightdata' ? 'Bright Data API Token' : 'Apify API Token'}</label>
+                <label>{isBrightData ? 'Bright Data API Token' : 'Apify API Token'}</label>
                 <div style={{ position: 'relative' }}>
                   <Key size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
                   <input
                     type="password"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    placeholder={scraperType === 'brightdata' ? 'Bright Data API token...' : 'apify_api_...'}
+                    placeholder={isBrightData ? 'Bright Data API token...' : 'apify_api_...'}
                     value={apiToken}
                     onChange={(e) => setApiToken(e.target.value)}
                     required
@@ -352,9 +383,9 @@ function App() {
                 </div>
               </div>
 
-              {scraperType === 'brightdata' && (
+              {isBrightData && (
                 <div className="form-group">
-                  <label>Dataset ID</label>
+                  <label>Bright Data Dataset ID</label>
                   <div style={{ position: 'relative' }}>
                     <Database size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
                     <input
@@ -371,14 +402,14 @@ function App() {
               )}
 
               <div className="form-group">
-                <label>{scraperType === 'apollo' ? 'Job Title / Keyword' : 'Search Keyword'}</label>
+                <label>{scraperType === 'apollo' || scraperType === 'linkedin' ? 'Job Title / Keyword' : 'Search Keyword'}</label>
                 <div style={{ position: 'relative' }}>
                   <Search size={18} style={{ position: 'absolute', left: '12px', top: '14px', color: 'var(--text-muted)' }} />
                   <input
                     type="text"
                     className="input-field"
                     style={{ paddingLeft: '2.5rem', width: '100%' }}
-                    placeholder={scraperType === 'apollo' ? "e.g. Marketing Director" : "e.g. Plumbers"}
+                    placeholder={scraperType === 'apollo' || scraperType === 'linkedin' ? "e.g. Marketing Director" : "e.g. Plumbers"}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     required
@@ -526,20 +557,20 @@ function App() {
               <table>
                 <thead>
                   <tr>
-                    <th>{scraperType === 'apollo' ? 'Contact / Company' : 'Business Name'}</th>
-                    <th>{scraperType === 'apollo' ? 'Job Title' : 'Category'}</th>
-                    {scraperType !== 'apollo' && <th>Rating</th>}
+                    <th>{scraperType === 'apollo' || scraperType === 'linkedin' ? 'Contact / Company' : 'Business Name'}</th>
+                    <th>{scraperType === 'apollo' || scraperType === 'linkedin' ? 'Job Title / Industry' : 'Category'}</th>
+                    {scraperType !== 'apollo' && scraperType !== 'linkedin' && <th>Rating</th>}
                     <th>Phone</th>
                     <th>Emails</th>
-                    <th>{scraperType === 'apollo' ? 'LinkedIn' : 'Website'}</th>
-                    {scraperType !== 'apollo' && <th>Address</th>}
+                    <th>{scraperType === 'apollo' || scraperType === 'linkedin' ? 'Profile/LinkedIn' : 'Website'}</th>
+                    {scraperType !== 'apollo' && scraperType !== 'linkedin' && <th>Address</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {leads.map((lead, index) => {
                     const emailStr = lead.email || lead.personal_email;
                     const emailsArr = lead.emails || [];
-                    const name = lead.title || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : 'N/A');
+                    const name = lead.title || lead.name || lead.company || lead.company_name || (lead.first_name ? `${lead.first_name} ${lead.last_name || ''}` : 'N/A');
                     const link = lead.url || lead.website || lead.linkedin_url;
                     
                     return (
@@ -553,16 +584,16 @@ function App() {
                             ) : (
                               name
                             )}
-                            {scraperType === 'apollo' && lead.company_name && lead.first_name && (
+                            {(scraperType === 'apollo' || scraperType === 'linkedin') && (lead.company_name || lead.company) && (
                               <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                                @ {lead.company_name}
+                                @ {lead.company_name || lead.company}
                               </span>
                             )}
                           </div>
                         </td>
                         <td>{lead.categoryName || lead.job_title || 'N/A'}</td>
                         
-                        {scraperType !== 'apollo' && (
+                        {scraperType !== 'apollo' && scraperType !== 'linkedin' && (
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <Star size={14} color="#fbbf24" />
@@ -603,14 +634,14 @@ function App() {
                         <td>
                           {link ? (
                             <a href={link} target="_blank" rel="noopener noreferrer" className="link" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              {scraperType === 'apollo' ? 'Profile' : 'Visit'} <ExternalLink size={14} />
+                              {scraperType === 'apollo' || scraperType === 'linkedin' ? 'Profile' : 'Visit'} <ExternalLink size={14} />
                             </a>
                           ) : (
                             <span style={{ color: 'var(--text-muted)' }}>N/A</span>
                           )}
                         </td>
                         
-                        {scraperType !== 'apollo' && (
+                        {scraperType !== 'apollo' && scraperType !== 'linkedin' && (
                           <td style={{ maxWidth: '250px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={lead.address}>
                             {lead.address || 'N/A'}
                           </td>
