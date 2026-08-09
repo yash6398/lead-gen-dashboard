@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/brightdata/(.*)",
+      "destination": "https://api.brightdata.com/$1"
+    }
+  ]
+}

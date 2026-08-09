@@ -115,7 +115,7 @@ function App() {
         }
 
         const startRes = await fetch(
-          `https://api.brightdata.com/datasets/v3/trigger?dataset_id=${datasetId}&format=json`,
+          `/api/brightdata/datasets/v3/trigger?dataset_id=${datasetId}&format=json`,
           {
             method: 'POST',
             headers: {
@@ -142,7 +142,7 @@ function App() {
         while (!isReady) {
           await sleep(5000);
           const progRes = await fetch(
-            `https://api.brightdata.com/datasets/v3/progress/${snapshotId}`,
+            `/api/brightdata/datasets/v3/progress/${snapshotId}`,
             { headers: { 'Authorization': `Bearer ${apiToken}` } }
           );
           
@@ -160,7 +160,7 @@ function App() {
 
         // Fetch Snapshot
         const snapRes = await fetch(
-          `https://api.brightdata.com/datasets/v3/snapshot/${snapshotId}?format=json`,
+          `/api/brightdata/datasets/v3/snapshot/${snapshotId}?format=json`,
           { headers: { 'Authorization': `Bearer ${apiToken}` } }
         );
 
